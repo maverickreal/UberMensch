@@ -485,14 +485,14 @@ class FocusApp {
     // External Link Routing
     if (this.ghRepoLink) {
       this.ghRepoLink.addEventListener('click', (e) => {
-        openExternalUrl('https://github.com/maverickreal/UberMensch/', e);
+        void openExternalUrl('https://github.com/maverickreal/UberMensch/', e);
       });
     }
 
     if (this.ytExternalLink) {
       this.ytExternalLink.addEventListener('click', (e) => {
         if (this.activeYtStream) {
-          openExternalUrl(this.activeYtStream.url, e);
+          void openExternalUrl(this.activeYtStream.url, e);
         }
       });
     }

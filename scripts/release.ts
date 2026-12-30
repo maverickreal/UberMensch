@@ -1,6 +1,30 @@
-import { readFileSync, writeFileSync, existsSync } from 'fs';
-import { execSync } from 'child_process';
-import { resolve } from 'path';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
+
+const GIT_BIN = '/usr/bin/git';
+
+function git(args: string[]): string {
+  return execFileSync(GIT_BIN, args, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+}
+
+function gitInherit(args: string[]): void {
+  execFileSync(GIT_BIN, args, { stdio: 'inherit' });
+}
+
+function tagExists(name: string): boolean {
+  try {
+    execFileSync(GIT_BIN, ['rev-parse', '--verify', '--quiet', `refs/tags/${name}`], {
+      stdio: 'ignore',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // 1. Validate version argument
 const rawVersion = process.argv[2];
@@ -10,7 +34,7 @@ if (!rawVersion) {
 }
 
 const version = rawVersion.replace(/^v/, '').trim();
-const semverRegex = /^\d+\.\d+\.\d+.*$/;
+const semverRegex = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 if (!semverRegex.test(version)) {
   console.error(`\x1b[31mError:\x1b[0m "${version}" is not a valid semver string (format: X.Y.Z)`);
   process.exit(1);
@@ -22,34 +46,29 @@ const rootDir = resolve(__dirname, '..');
 // 2. Pre-flight Git Checks
 try {
   // Ensure we are on the main branch
-  const branch = execSync('git branch --show-current').toString().trim();
+  const branch = git(['branch', '--show-current']);
   if (branch !== 'main') {
     console.error(`\x1b[31mError:\x1b[0m Releases must be cut from "main" (currently on "${branch}").`);
     process.exit(1);
   }
 
   // Ensure working directory is clean
-  const status = execSync('git status --porcelain').toString().trim();
+  const status = git(['status', '--porcelain']);
   if (status) {
     console.error('\n\x1b[31mError: Working directory has uncommitted or unstaged changes:\x1b[0m');
     console.error(status);
     console.error('\n\x1b[33mCommit or stash changes before running a release.\x1b[0m\n');
     process.exit(1);
   }
+} catch (err: unknown) {
+  console.error('\x1b[31mGit pre-check failed:\x1b[0m', err);
+  process.exit(1);
+}
 
-  // Check if tag already exists locally or remotely
-  try {
-    execSync(`git rev-parse "${tag}"`, { stdio: 'ignore' });
-    console.error(`\x1b[31mError:\x1b[0m Local tag "${tag}" already exists. Bump the version.`);
-    process.exit(1);
-  } catch {
-    // Tag does not exist locally; continue
-  }
-} catch (err: any) {
-  if (err.status !== undefined && err.status !== 0 && !err.message.includes('rev-parse')) {
-    console.error('\x1b[31mGit pre-check failed:\x1b[0m', err.message);
-    process.exit(1);
-  }
+// Check if tag already exists locally or remotely
+if (tagExists(tag)) {
+  console.error(`\x1b[31mError:\x1b[0m Local tag "${tag}" already exists. Bump the version.`);
+  process.exit(1);
 }
 
 // 3. Paths to target files
@@ -87,23 +106,23 @@ if (existsSync(cargoPath)) {
 try {
   console.log('\n\x1b[36m📦 Committing and pushing to GitHub...\x1b[0m\n');
 
-  execSync(`git add "${pkgPath}" "${tauriPath}" "${cargoPath}"`, { stdio: 'inherit' });
+  gitInherit(['add', pkgPath, tauriPath, cargoPath]);
 
   // Check if anything was staged before committing
-  const stagedChanges = execSync('git diff --staged --name-only').toString().trim();
+  const stagedChanges = git(['diff', '--staged', '--name-only']);
   if (stagedChanges.length > 0) {
-    execSync(`git commit -m "chore(release): bump version to ${tag}"`, { stdio: 'inherit' });
+    gitInherit(['commit', '-m', `chore(release): bump version to ${tag}`]);
     console.log(`  ✓ Created commit for ${tag}`);
   } else {
     console.log(`  ℹ Version files were already up-to-date in HEAD (no new commit needed).`);
   }
 
   // Push main branch if there are any unpushed commits
-  execSync('git push origin main', { stdio: 'inherit' });
+  gitInherit(['push', 'origin', 'main']);
 
   // Create annotated tag and push
-  execSync(`git tag -a "${tag}" -m "Release ${tag}"`, { stdio: 'inherit' });
-  execSync(`git push origin "${tag}"`, { stdio: 'inherit' });
+  gitInherit(['tag', '-a', tag, '-m', `Release ${tag}`]);
+  gitInherit(['push', 'origin', tag]);
 
   console.log(`\n\x1b[32m✔ Successfully tagged and published ${tag}!\x1b[0m`);
   console.log('GitHub Actions is now compiling the release bundle.\n');
