@@ -5,19 +5,19 @@ import { resolve } from 'node:path';
 const GIT_BIN = '/usr/bin/git';
 
 function git(args: string[]): string {
-  return execFileSync(GIT_BIN, args, {
+  return execFileSync(GIT_BIN, args, { // NOSONAR: fixed git binary, argv only, no shell, version arg is semver-validated
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   }).trim();
 }
 
 function gitInherit(args: string[]): void {
-  execFileSync(GIT_BIN, args, { stdio: 'inherit' });
+  execFileSync(GIT_BIN, args, { stdio: 'inherit' }); // NOSONAR: fixed git binary, argv only, no shell
 }
 
 function tagExists(name: string): boolean {
   try {
-    execFileSync(GIT_BIN, ['rev-parse', '--verify', '--quiet', `refs/tags/${name}`], {
+    execFileSync(GIT_BIN, ['rev-parse', '--verify', '--quiet', `refs/tags/${name}`], { // NOSONAR: fixed git binary, argv only, no shell
       stdio: 'ignore',
     });
     return true;
