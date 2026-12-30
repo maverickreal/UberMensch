@@ -13,6 +13,7 @@ UberMensch is a lightweight desktop focus app built around configurable focus/br
 - **Presets:** Huberman (90 min focus / 20 min break / 3 cycles), Pomodoro (25 / 5 / 4), and Rule 52 / 17 (52 / 17 / 3).
 - **Custom sessions:** Set focus duration (1–180 minutes), break duration (1–60 minutes), and target cycles (1–24).
 - **Non-destructive edits:** Editing durations while a phase is running or paused does not reset its remaining time or interrupt audio. Updated durations take effect at the next phase. If the current phase has not started, edits update it immediately. Cycle-count edits apply immediately.
+- **Live remaining-time edit:** Click the countdown (or focus it and press Enter) while a phase is running or paused to set just that phase's remaining time — enter `MM:SS`, `H:MM:SS`, or a bare number of minutes and press Enter. Enter/Space commits, Escape cancels, and configured protocol durations stay unchanged for later phases.
 - **Pause precision:** Remaining milliseconds are preserved when pausing and resuming.
 - **Wall-clock timing:** The timer uses absolute phase deadlines rather than decrementing a counter, reducing accumulated drift when UI updates are delayed or the app is temporarily suspended.
 - **Phase alerts:** Phase transitions show an in-app banner, play a short chime, update the window title, and send a system notification when the app is hidden or unfocused (subject to OS notification permission).

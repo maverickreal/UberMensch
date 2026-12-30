@@ -147,13 +147,30 @@ interface ProtocolConfig {
   totalCycles: number;
 }
 
+// Metadata only. Audio bytes live in a separate `track_data` store as Blobs so
+// startup never pulls every imported track into memory.
 interface StoredTrack {
   id: string;
   name: string;
+  type: string;
+  size: number;
+  createdAt: number;
+}
+
+interface StoredTrackData {
+  id: string;
+  blob: Blob;
+}
+
+// Shape persisted by versions <= 3, which kept audio bytes inline in `tracks`.
+interface LegacyStoredTrack {
+  id: string;
+  name?: string;
+  type?: string;
+  size?: number;
+  createdAt?: number;
   buffer?: ArrayBuffer;
   blob?: Blob;
-  type?: string;
-  createdAt: number;
 }
 
 interface YouTubeStream {
@@ -169,7 +186,7 @@ interface YouTubeStream {
 // Unified IndexedDB Layer
 class AppStorage {
   private dbName = 'UberMenschAudioDB';
-  private dbVersion = 3;
+  private dbVersion = 4;
   private db: IDBDatabase | null = null;
 
   public async init(): Promise<void> {
@@ -178,12 +195,17 @@ class AppStorage {
 
       request.onupgradeneeded = () => {
         const db = request.result;
+        const tx = request.transaction;
         if (!db.objectStoreNames.contains('tracks')) {
           db.createObjectStore('tracks', { keyPath: 'id' });
         }
         if (!db.objectStoreNames.contains('youtube_streams')) {
           db.createObjectStore('youtube_streams', { keyPath: 'id' });
         }
+        if (!db.objectStoreNames.contains('track_data')) {
+          db.createObjectStore('track_data', { keyPath: 'id' });
+        }
+        if (tx) this.migrateInlineTrackAudio(tx);
       };
 
       request.onsuccess = () => {
@@ -195,23 +217,58 @@ class AppStorage {
     });
   }
 
+  /**
+   * Move audio bytes out of the `tracks` metadata store into `track_data`.
+   * Older versions stored ArrayBuffers inline, so every read of `tracks`
+   * (including the startup getAll) materialized all audio in the JS heap.
+   */
+  private migrateInlineTrackAudio(tx: IDBTransaction): void {
+    const tracks = tx.objectStore('tracks');
+    const data = tx.objectStore('track_data');
+    const cursorRequest = tracks.openCursor();
+
+    cursorRequest.onsuccess = () => {
+      const cursor = cursorRequest.result;
+      if (!cursor) return;
+
+      const record = cursor.value as LegacyStoredTrack;
+      if (record.buffer || record.blob) {
+        const type = record.type || 'audio/mpeg';
+        const blob = record.blob ?? new Blob([record.buffer!], { type });
+        data.put({ id: record.id, blob } satisfies StoredTrackData);
+        const metadata: StoredTrack = {
+          id: record.id,
+          name: record.name || 'Untitled',
+          type,
+          size: record.size ?? blob.size,
+          createdAt: record.createdAt ?? Date.now(),
+        };
+        cursor.update(metadata);
+      }
+      cursor.continue();
+    };
+  }
+
   public async saveTrack(file: File): Promise<StoredTrack> {
-    const buffer = await file.arrayBuffer();
+    const id = `${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
     const track: StoredTrack = {
-      id: `${Date.now()}-${Math.random().toString(36).substring(2, 8)}`,
+      id,
       name: file.name,
-      buffer,
       type: file.type || 'audio/mpeg',
+      size: file.size,
       createdAt: Date.now(),
     };
 
+    // Store the File/Blob handle directly; IndexedDB keeps its bytes on disk
+    // instead of copying the whole file through an ArrayBuffer in memory.
     return new Promise((resolve, reject) => {
       if (!this.db) return reject('Database not initialized');
-      const tx = this.db.transaction('tracks', 'readwrite');
-      const store = tx.objectStore('tracks');
-      store.add(track);
+      const tx = this.db.transaction(['tracks', 'track_data'], 'readwrite');
+      tx.objectStore('tracks').add(track);
+      tx.objectStore('track_data').put({ id, blob: file } satisfies StoredTrackData);
       tx.oncomplete = () => resolve(track);
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
     });
   }
 
@@ -226,14 +283,28 @@ class AppStorage {
     });
   }
 
+  public async getTrackBlob(id: string): Promise<Blob | null> {
+    return new Promise((resolve, reject) => {
+      if (!this.db) return reject('Database not initialized');
+      const tx = this.db.transaction('track_data', 'readonly');
+      const request = tx.objectStore('track_data').get(id);
+      request.onsuccess = () => {
+        const record = request.result as StoredTrackData | undefined;
+        resolve(record?.blob ?? null);
+      };
+      request.onerror = () => reject(request.error);
+    });
+  }
+
   public async deleteTrack(id: string): Promise<void> {
     return new Promise((resolve, reject) => {
       if (!this.db) return reject('Database not initialized');
-      const tx = this.db.transaction('tracks', 'readwrite');
-      const store = tx.objectStore('tracks');
-      store.delete(id);
+      const tx = this.db.transaction(['tracks', 'track_data'], 'readwrite');
+      tx.objectStore('tracks').delete(id);
+      tx.objectStore('track_data').delete(id);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
     });
   }
 
@@ -287,6 +358,8 @@ class FocusApp {
   
   private phaseEndTime: number | null = null;
   private pausedRemainingMs: number | null = null;
+  private isEditingTimer: boolean = false;
+  private timerEditInput: HTMLInputElement | null = null;
 
   // Phase-change alerting
   private audioCtx: AudioContext | null = null;
@@ -429,6 +502,15 @@ class FocusApp {
     this.resetBtn.addEventListener('click', () => this.resetTimer());
     this.skipBtn.addEventListener('click', () => this.skipPhase());
     this.phaseBannerDismiss.addEventListener('click', () => this.hideBanner());
+
+    this.timerDisplay.addEventListener('click', () => this.beginTimerEdit());
+    this.timerDisplay.addEventListener('keydown', (e) => {
+      if (e.target !== this.timerDisplay) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        this.beginTimerEdit();
+      }
+    });
 
     window.addEventListener('beforeunload', (e) => {
       if (this.isRunning) {
@@ -588,22 +670,30 @@ class FocusApp {
 
     if (track) {
       localStorage.setItem('selectedTrackId', track.id);
-      
-      let blob: Blob;
-      if (track.buffer) {
-        blob = new Blob([track.buffer], { type: track.type || 'audio/mpeg' });
-      } else if (track.blob) {
-        const buf = await track.blob.arrayBuffer();
-        blob = new Blob([buf], { type: track.type || 'audio/mpeg' });
-      } else {
+
+      let blob: Blob | null = null;
+      try {
+        blob = await this.appStorage.getTrackBlob(track.id);
+      } catch (err) {
+        console.error('Failed to load track audio:', err);
+      }
+
+      // The selection may have changed while the blob was being read.
+      if (this.audioTrackSelect.value !== track.id) return;
+
+      if (!blob) {
+        this.localAudio.removeAttribute('src');
+        this.audioFileMeta.innerText = `Active: ${track.name} • Audio data missing`;
+        this.updateMediaControlsUI();
         return;
       }
 
+      // Blob URLs stream straight from the stored Blob; no ArrayBuffer copy.
       this.activeTrackUrl = URL.createObjectURL(blob);
       this.localAudio.src = this.activeTrackUrl;
       this.localAudio.load();
 
-      const sizeMb = (blob.size / (1024 * 1024)).toFixed(2);
+      const sizeMb = ((track.size || blob.size) / (1024 * 1024)).toFixed(2);
       this.audioFileMeta.innerText = `Active: ${track.name} (${sizeMb} MB) • Ready`;
 
       if (this.isMediaPlaying && this.audioMode === 'local') {
@@ -950,11 +1040,138 @@ class FocusApp {
     }
   }
 
+  // --- REAL-TIME REMAINING-TIME EDITING ---
+
+  private canEditRemainingTime(): boolean {
+    return this.isRunning || this.pausedRemainingMs !== null;
+  }
+
+  private formatClock(totalSeconds: number): string {
+    const total = Math.max(0, Math.floor(totalSeconds));
+    const minutes = Math.floor(total / 60);
+    const seconds = total % 60;
+    return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+  }
+
+  /** Accepts "MM:SS", "H:MM:SS", or a bare number of minutes. */
+  private parseTimerInput(raw: string): number | null {
+    const value = raw.trim();
+    if (!value) return null;
+
+    let seconds: number;
+    if (value.includes(':')) {
+      const parts = value.split(':').map((part) => part.trim());
+      if (parts.length < 2 || parts.length > 3 || parts.some((part) => !/^\d+$/.test(part))) {
+        return null;
+      }
+      const nums = parts.map((part) => Number.parseInt(part, 10));
+      if (parts.length === 2) {
+        const [minutes, secs] = nums;
+        if (secs >= 60) return null;
+        seconds = minutes * 60 + secs;
+      } else {
+        const [hours, minutes, secs] = nums;
+        if (minutes >= 60 || secs >= 60) return null;
+        seconds = hours * 3600 + minutes * 60 + secs;
+      }
+    } else if (/^\d+$/.test(value)) {
+      seconds = Number.parseInt(value, 10) * 60;
+    } else {
+      return null;
+    }
+
+    if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 24 * 3600) return null;
+    return seconds;
+  }
+
+  private beginTimerEdit(): void {
+    if (this.isEditingTimer || !this.canEditRemainingTime()) return;
+    this.isEditingTimer = true;
+    this.updateTimerEditAffordance();
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.inputMode = 'numeric';
+    input.value = this.formatClock(this.secondsRemaining);
+    input.setAttribute('aria-label', 'Remaining time (MM:SS or minutes)');
+    input.className = this.timerDisplay.className;
+    input.style.width = '6.5ch';
+    input.style.background = 'transparent';
+    input.style.textAlign = 'center';
+    input.style.padding = '0';
+    input.style.border = 'none';
+    input.style.outline = 'none';
+    input.style.color = 'inherit';
+    input.style.cursor = 'text';
+
+    this.timerDisplay.replaceChildren(input);
+    this.timerEditInput = input;
+    input.focus();
+    input.select();
+
+    const finish = (commit: boolean) => {
+      if (!this.isEditingTimer || this.timerEditInput !== input) return;
+      const raw = input.value;
+      this.isEditingTimer = false;
+      this.timerEditInput = null;
+      const seconds = commit ? this.parseTimerInput(raw) : null;
+      if (seconds !== null) {
+        this.applyRemainingTimeEdit(seconds);
+      } else {
+        this.updateDisplay();
+      }
+    };
+
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        finish(true);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        finish(false);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
+  }
+
+  private cancelTimerEdit(): void {
+    if (!this.isEditingTimer) return;
+    this.isEditingTimer = false;
+    this.timerEditInput = null;
+  }
+
+  /**
+   * Change only the active phase's remaining time. Configured protocol
+   * durations stay untouched for future phases.
+   */
+  private applyRemainingTimeEdit(newRemainingSeconds: number): void {
+    const previousRemaining = this.pausedRemainingMs !== null
+      ? Math.ceil(this.pausedRemainingMs / 1000)
+      : this.secondsRemaining;
+    const elapsedSeconds = Math.max(0, this.totalPhaseSeconds - previousRemaining);
+
+    // Keep the progress bar continuous relative to the phase's elapsed time.
+    this.totalPhaseSeconds = elapsedSeconds + newRemainingSeconds;
+    this.secondsRemaining = newRemainingSeconds;
+
+    if (this.isRunning) {
+      this.phaseEndTime = Date.now() + newRemainingSeconds * 1000;
+      this.pausedRemainingMs = null;
+    } else if (this.pausedRemainingMs !== null) {
+      this.pausedRemainingMs = newRemainingSeconds * 1000;
+    }
+
+    this.updateDisplay();
+  }
+
   private startTimer(audioDelayMs: number = 0): void {
     this.isRunning = true;
     const remainingMs = this.pausedRemainingMs ?? this.secondsRemaining * 1000;
     this.pausedRemainingMs = null;
     this.phaseEndTime = Date.now() + remainingMs;
+    this.updateDisplay();
 
     // Starting is always a user gesture on the first run, so this is the right
     // moment to unlock the chime's audio context and ask for notification access.
@@ -1016,11 +1233,13 @@ class FocusApp {
     }
 
     if (completed) {
+      this.cancelTimerEdit();
       this.completeSession(false);
       return;
     }
 
     if (latestTransition !== null) {
+      this.cancelTimerEdit();
       this.pauseAudio();
       if (this.audioDelayTimeout !== null) {
         window.clearTimeout(this.audioDelayTimeout);
@@ -1059,9 +1278,11 @@ class FocusApp {
       this.audioDelayTimeout = null;
     }
     this.pauseAudio();
+    this.updateDisplay();
   }
 
   private resetTimer(): void {
+    this.cancelTimerEdit();
     this.hideBanner();
     this.pauseTimer();
     this.phaseEndTime = null;
@@ -1080,6 +1301,7 @@ class FocusApp {
 
   private handlePhaseTransition(silent: boolean = false): void {
     if (this.timerInterval) clearInterval(this.timerInterval);
+    this.cancelTimerEdit();
     this.pauseAudio();
 
     if (this.currentPhase === 'work') {
@@ -1266,16 +1488,34 @@ class FocusApp {
     }
   }
 
+  private updateTimerEditAffordance(): void {
+    const editable = this.canEditRemainingTime() && !this.isEditingTimer;
+    this.timerDisplay.classList.toggle('cursor-pointer', editable);
+    this.timerDisplay.title = editable ? 'Click to edit remaining time (MM:SS or minutes)' : '';
+    if (editable) {
+      this.timerDisplay.tabIndex = 0;
+      this.timerDisplay.setAttribute('role', 'button');
+      this.timerDisplay.setAttribute('aria-label', 'Remaining time. Activate to edit.');
+    } else {
+      this.timerDisplay.removeAttribute('tabindex');
+      this.timerDisplay.removeAttribute('role');
+      this.timerDisplay.removeAttribute('aria-label');
+    }
+  }
+
   private updateDisplay(): void {
-    const minutes = Math.floor(this.secondsRemaining / 60);
-    const seconds = this.secondsRemaining % 60;
-    const timeFormatted = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+    const timeFormatted = this.formatClock(this.secondsRemaining);
     
-    this.timerDisplay.innerText = timeFormatted;
+    if (!this.isEditingTimer) {
+      this.timerDisplay.innerText = timeFormatted;
+    }
     document.title = `${this.bannerActive ? '🔔 ' : ''}${timeFormatted} • ${this.currentPhase === 'work' ? 'Focus' : 'Break'} | UberMensch`;
 
-    const progress = ((this.totalPhaseSeconds - this.secondsRemaining) / this.totalPhaseSeconds) * 100;
+    const progress = this.totalPhaseSeconds > 0
+      ? Math.min(100, Math.max(0, ((this.totalPhaseSeconds - this.secondsRemaining) / this.totalPhaseSeconds) * 100))
+      : 0;
     this.progressBar.style.width = `${progress}%`;
+    this.updateTimerEditAffordance();
 
     this.cycleTracker.innerText = `Cycle ${this.currentCycle} / ${Math.max(this.currentCycle, this.config.totalCycles)}`;
     if (this.currentPhase === 'work') {

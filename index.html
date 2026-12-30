@@ -248,7 +248,7 @@
 
   <!-- Audio interfaces. The YouTube viewport stays 200x200 for the IFrame API,
        positioned outside the visible app layout; the app's own toolbar controls it. -->
-  <audio id="localAudioPlayer" loop></audio>
+  <audio id="localAudioPlayer" preload="metadata" loop></audio>
   <div id="ytPlayerContainer" aria-hidden="true" style="position:fixed;left:-10000px;top:0;width:200px;height:200px;overflow:hidden;pointer-events:none;"></div>
 
   <script type="module" src="/src/main.ts"></script>
