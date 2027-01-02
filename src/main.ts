@@ -17,6 +17,8 @@ type YtCommand =
   | { cmd: 'play' | 'pause' | 'stop' }
   | { cmd: 'volume'; value: number };
 
+type ChimeKind = 'work' | 'break' | 'done';
+
 /**
  * The packaged Tauri WebView can have a non-HTTP origin. YouTube's embedded
  * player needs a normal HTTP referrer, so desktop builds load a tiny player
@@ -1406,11 +1408,11 @@ class FocusApp {
   }
 
   // Three soft notes: rising for "back to focus", falling for "break time"
-  private playChime(kind: 'work' | 'break' | 'done'): void {
+  private playChime(kind: ChimeKind): void {
     const ctx = this.audioCtx;
     if (!ctx) return;
 
-    const notesByKind: Record<'work' | 'break' | 'done', number[]> = {
+    const notesByKind: Record<ChimeKind, number[]> = {
       work: [523.25, 659.25, 783.99],
       break: [783.99, 659.25, 523.25],
       done: [523.25, 659.25, 783.99, 1046.5],
@@ -1435,7 +1437,7 @@ class FocusApp {
     });
   }
 
-  private notifyPhaseChange(kind: 'work' | 'break' | 'done', silent: boolean = false): void {
+  private notifyPhaseChange(kind: ChimeKind, silent: boolean = false): void {
     const { workMinutes, breakMinutes } = this.config;
     const totalCycles = Math.max(this.currentCycle, this.config.totalCycles);
     let icon: string;
