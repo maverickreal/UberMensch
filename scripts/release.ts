@@ -26,8 +26,32 @@ function tagExists(name: string): boolean {
   }
 }
 
-// 1. Validate version argument
-const rawVersion = process.argv[2];
+function remoteTagExists(name: string): boolean {
+  try {
+    const out = git(['ls-remote', '--tags', 'origin', `refs/tags/${name}`]);
+    return out.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+// 1. Parse args
+let dryRun = false;
+let rawVersion: string | undefined;
+for (const arg of process.argv.slice(2)) {
+  if (arg === '--dry-run') {
+    dryRun = true;
+  } else if (arg.startsWith('-')) {
+    console.error(`\x1b[31mError:\x1b[0m Unknown flag: ${arg}`);
+    process.exit(1);
+  } else if (rawVersion === undefined) {
+    rawVersion = arg;
+  } else {
+    console.error(`\x1b[31mError:\x1b[0m Unexpected extra argument: ${arg}`);
+    process.exit(1);
+  }
+}
+
 if (!rawVersion) {
   console.error('\x1b[31mError:\x1b[0m Please provide a version number (e.g., bun release 1.0.5)');
   process.exit(1);
@@ -44,31 +68,37 @@ const tag = `v${version}`;
 const rootDir = resolve(__dirname, '..');
 
 // 2. Pre-flight Git Checks
+let preflightIssues: string[] = [];
 try {
-  // Ensure we are on the main branch
   const branch = git(['branch', '--show-current']);
   if (branch !== 'main') {
-    console.error(`\x1b[31mError:\x1b[0m Releases must be cut from "main" (currently on "${branch}").`);
-    process.exit(1);
+    preflightIssues.push(`Releases must be cut from "main" (currently on "${branch}").`);
   }
 
-  // Ensure working directory is clean
   const status = git(['status', '--porcelain']);
   if (status) {
-    console.error('\n\x1b[31mError: Working directory has uncommitted or unstaged changes:\x1b[0m');
-    console.error(status);
-    console.error('\n\x1b[33mCommit or stash changes before running a release.\x1b[0m\n');
-    process.exit(1);
+    preflightIssues.push(`Working directory has uncommitted or unstaged changes:\n${status}`);
   }
 } catch (err: unknown) {
-  console.error('\x1b[31mGit pre-check failed:\x1b[0m', err);
-  process.exit(1);
+  preflightIssues.push(`Git pre-check failed: ${err}`);
 }
 
-// Check if tag already exists locally or remotely
-if (tagExists(tag)) {
-  console.error(`\x1b[31mError:\x1b[0m Local tag "${tag}" already exists. Bump the version.`);
-  process.exit(1);
+if (tagExists(tag)) preflightIssues.push(`Local tag "${tag}" already exists. Bump the version.`);
+try {
+  if (remoteTagExists(tag)) preflightIssues.push(`Remote tag "${tag}" already exists on origin.`);
+} catch (err: unknown) {
+  preflightIssues.push(`Could not check remote tag "${tag}": ${err}`);
+}
+
+if (preflightIssues.length > 0) {
+  if (dryRun) {
+    console.log('\x1b[33mPre-flight warnings (ignored for --dry-run):\x1b[0m');
+    for (const issue of preflightIssues) console.log(`  ⚠ ${issue}`);
+    console.log('');
+  } else {
+    for (const issue of preflightIssues) console.error(`\x1b[31mError:\x1b[0m ${issue}`);
+    process.exit(1);
+  }
 }
 
 // 3. Paths to target files
@@ -76,9 +106,26 @@ const pkgPath = resolve(rootDir, 'package.json');
 const tauriPath = resolve(rootDir, 'src-tauri/tauri.conf.json');
 const cargoPath = resolve(rootDir, 'src-tauri/Cargo.toml');
 
-console.log(`\n\x1b[36m🚀 Preparing release ${tag}...\x1b[0m\n`);
+const targetFiles = [pkgPath, tauriPath, cargoPath].filter((p) => existsSync(p));
 
-// 4. Update package.json
+console.log(`\n\x1b[36m🚀 Preparing release ${tag}...${dryRun ? ' (dry run)' : ''}\x1b[0m\n`);
+
+// 4. Dry-run: show planned bumps and exit
+if (dryRun) {
+  for (const file of targetFiles) {
+    console.log(`  • ${file.replace(rootDir + '/', '')}: -> ${version}`);
+  }
+  console.log('\nPlanned git actions:');
+  console.log(`  git add ${targetFiles.map((f) => f.replace(rootDir + '/', '')).join(' ')}`);
+  console.log(`  git commit -m "chore(release): bump version to ${tag}"`);
+  console.log('  git push origin main');
+  console.log(`  git tag -a ${tag} -m "Release ${tag}"`);
+  console.log(`  git push origin ${tag}`);
+  console.log('\n\x1b[32m✔ Dry run complete — no files modified, no git writes.\x1b[0m\n');
+  process.exit(0);
+}
+
+// 5. Update version files
 if (existsSync(pkgPath)) {
   const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
   pkg.version = version;
@@ -86,7 +133,6 @@ if (existsSync(pkgPath)) {
   console.log(`  ✓ Synced package.json (${version})`);
 }
 
-// 5. Update src-tauri/tauri.conf.json
 if (existsSync(tauriPath)) {
   const tauri = JSON.parse(readFileSync(tauriPath, 'utf8'));
   tauri.version = version;
@@ -94,7 +140,6 @@ if (existsSync(tauriPath)) {
   console.log(`  ✓ Synced src-tauri/tauri.conf.json (${version})`);
 }
 
-// 6. Update src-tauri/Cargo.toml
 if (existsSync(cargoPath)) {
   let cargoContent = readFileSync(cargoPath, 'utf8');
   cargoContent = cargoContent.replace(/^version = ".*?"/m, `version = "${version}"`);
@@ -102,25 +147,22 @@ if (existsSync(cargoPath)) {
   console.log(`  ✓ Synced src-tauri/Cargo.toml (${version})`);
 }
 
-// 7. Git commit, tag, and push
+// 6. Git commit, tag, and push
 try {
   console.log('\n\x1b[36m📦 Committing and pushing to GitHub...\x1b[0m\n');
 
   gitInherit(['add', pkgPath, tauriPath, cargoPath]);
 
-  // Check if anything was staged before committing
   const stagedChanges = git(['diff', '--staged', '--name-only']);
   if (stagedChanges.length > 0) {
     gitInherit(['commit', '-m', `chore(release): bump version to ${tag}`]);
     console.log(`  ✓ Created commit for ${tag}`);
   } else {
-    console.log(`  ℹ Version files were already up-to-date in HEAD (no new commit needed).`);
+    console.log('  ℹ Version files were already up-to-date in HEAD (no new commit needed).');
   }
 
-  // Push main branch if there are any unpushed commits
   gitInherit(['push', 'origin', 'main']);
 
-  // Create annotated tag and push
   gitInherit(['tag', '-a', tag, '-m', `Release ${tag}`]);
   gitInherit(['push', 'origin', tag]);
 
