@@ -39,7 +39,7 @@ class YouTubeBridge {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
         const port = await invoke<number>('player_port');
-        return `http://127.0.0.1:${port}`;
+        return `http://127.0.0.1:${port}/`;
       } catch (error) {
         console.error('Could not start the packaged YouTube player endpoint:', error);
         return null;
@@ -47,7 +47,8 @@ class YouTubeBridge {
     }
 
     if (location.protocol === 'http:' || location.protocol === 'https:') {
-      return location.origin;
+      const base = new URL('.', location.href).href;
+      return base.endsWith('/') ? base : `${base}/`;
     }
     return null;
   }
@@ -95,7 +96,7 @@ class YouTubeBridge {
     }
 
     const frame = document.createElement('iframe');
-    frame.src = `${base}/yt-player.html?token=${encodeURIComponent(this.token)}`;
+    frame.src = `${base}yt-player.html?token=${encodeURIComponent(this.token)}`;
     frame.title = 'UberMensch YouTube audio player';
     frame.allow = 'autoplay; encrypted-media; picture-in-picture';
     frame.allowFullscreen = true;
