@@ -1,6 +1,6 @@
 # SDD Contract — Deploy UberMensch Web Frontend to GitHub Pages
 
-- **Status:** ready for implementation
+- **Status:** shipped 2027-01-02
 - **Date:** 2027-01-02
 - **Repo:** `maverickreal/UberMensch`
 - **Work branch:** `web/github-pages-run`
@@ -193,7 +193,7 @@ Desktop releases/sign/notarization, Homebrew cask updates, backend, analytics, s
 ## 10. Rollout (orchestrator, not executor)
 
 1. Merge `web/github-pages-run` into `main` (direct merge or PR merge after review).
-2. Enable Pages: `gh api -X PUT repos/maverickreal/UberMensch/pages -f build_type=workflow`.
+2. Enable Pages: `gh api -X POST repos/maverickreal/UberMensch/pages -f build_type=workflow`.
 3. Watch the `Deploy web app to GitHub Pages` workflow with `gh run watch` / `gh run list`.
 4. Verify `https://maverickreal.github.io/UberMensch/` returns 200 and core assets load.
 5. Browser smoke at the public URL (no console errors, timer, YouTube player).
@@ -207,4 +207,13 @@ Desktop releases/sign/notarization, Homebrew cask updates, backend, analytics, s
 | 1 Deployment assets | Added `.github/workflows/pages.yml` (locked shape, all 5 pinned SHAs verified resolvable via `gh api` — no substitutions), `public/.nojekyll` (empty), README “Web app (GitHub Pages)” section after manual-install instructions | 2027-01-02 |
 | 2 Build/static verification | Pass — `bun install --frozen-lockfile` and `bun run build` exit 0; `dist/index.html` references `./assets/...` and `logo.png` with no absolute `/assets/...` or `/logo.png`; `dist/yt-player.html`, `dist/logo.png`, `dist/.nojekyll` present; subpath server (`python3 -m http.server` with `dist` symlinked as `UberMensch`) returned 200 for `/UberMensch/`, built JS, built CSS, `logo.png`, `yt-player.html`, `.nojekyll`. Browser smoke not re-run (no browser tool invoked); previously verified per contract §3 | 2027-01-02 |
 | 3 Validate/commit/push | `actionlint` unavailable; validated with Ruby YAML parse (triggers, permissions, concurrency, environment, pinned SHAs all correct); `git diff --check` clean; only intended files changed (`.github/workflows/pages.yml`, `public/.nojekyll`, `README.md`, this contract). Commit `feat(web): deploy frontend to GitHub Pages`, pushed to `origin/web/github-pages-run` | 2027-01-02 |
-| 4 Report | Phases 0–3 complete. Not done (orchestrator): merge to `main`, enable Pages, watch first run, public-URL smoke | 2027-01-02 |
+| 4 Report | Done — merged as `8c9de38`, Pages enabled, run `53315598678` succeeded, public smoke passed | 2027-01-02 |
+
+## 12. Rollout record
+
+- **Merge:** `8c9de38` (`merge(web): deploy frontend to GitHub Pages`) fast-forwarded to `main` and pushed.
+- **Pages:** enabled via `gh api -X POST repos/maverickreal/UberMensch/pages -f build_type=workflow`; source `main` / `/`, public, HTTPS enforced.
+- **Workflow:** run `53315598678` succeeded; `deploy` job completed in 20s.
+- **Public smoke:** `https://maverickreal.github.io/UberMensch/` returns 200; JS/CSS/logo/`yt-player.html` return 200; page loads with no console errors; timer starts; YouTube iframe loads at `.../UberMensch/yt-player.html?...`, banner hides, tab dot reads “YouTube player connected.”
+- **Non-blocking annotation:** Node.js 20 deprecation notice on some actions; they ran on Node.js 24.
+- **Rollback:** disable Pages or revert `8c9de38`; the static site is disposable.
