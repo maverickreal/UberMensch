@@ -62,23 +62,26 @@ To uninstall:
 brew uninstall --cask ubermensch
 ```
 
-### 3. First launch: remove the macOS quarantine attribute
+### 3. First launch: allow the app
 
-The distributed app is currently **not notarized/signed in a way that satisfies Gatekeeper**, so macOS may block it the first time you open it. After installing it with Homebrew, run:
+New macOS releases are signed with a **free ad-hoc signature** (`bundle.macOS.signingIdentity: "-"`), so the app has a valid seal without an Apple Developer account. Apple still does not notarize it, so Gatekeeper may report that UberMensch is from an unidentified developer. Allow it once:
+
+- Double-click UberMensch, then choose **Open** in the dialog. If that isn't offered, right-click the app and choose **Open**.
+- If macOS only offers **Move to Trash**, open **System Settings → Privacy & Security**, choose **Open Anyway** (or add the app with `+`), authenticate, then open it again.
+
+You only need to allow it once per app version. If you prefer Terminal, remove the download quarantine attribute from the app:
 
 ```sh
 xattr -cr /Applications/UberMensch.app
 ```
 
-Then open UberMensch from Applications or Spotlight.
-
-If you installed it somewhere other than `/Applications`, adjust the app path accordingly. For example, to remove the quarantine attribute from an app in your Downloads folder:
+Then open UberMensch from Applications or Spotlight. If you installed it somewhere other than `/Applications`, adjust the path, for example:
 
 ```sh
 xattr -cr "$HOME/Downloads/UberMensch.app"
 ```
 
-This removes the quarantine metadata from **UberMensch.app only**. It does not disable Gatekeeper system-wide. You may be prompted for your macOS password; Terminal does not display password characters while you type.
+This removes quarantine metadata from **UberMensch.app only**; it does not disable Gatekeeper system-wide. You may be prompted for your macOS password; Terminal does not display password characters while you type.
 
 If macOS still blocks the app, check **System Settings → Privacy & Security** for an option to allow the blocked app, and verify that you downloaded it from the official release/tap. Do not disable Gatekeeper globally.
 
@@ -88,11 +91,7 @@ You can also download the disk image directly from the [UberMensch Releases page
 
 1. Download the `.dmg` asset for your release (the current Homebrew cask targets Apple Silicon).
 2. Open the disk image and drag `UberMensch.app` into `/Applications`.
-3. Run the quarantine-removal command shown above:
-
-   ```sh
-   xattr -cr /Applications/UberMensch.app
-   ```
+3. Allow the app once (see [First launch](#3-first-launch-allow-the-app)); if you prefer Terminal, run the `xattr -cr` command shown there.
 
 4. Launch UberMensch from Applications or Spotlight.
 
@@ -134,6 +133,18 @@ bun tauri build
 
 Tauri writes packaged artifacts under `src-tauri/target/release/bundle/`.
 
+To check the signature of a built bundle (free ad-hoc or a Developer ID build), run:
+
+```sh
+bash scripts/verify-macos-bundle.sh src-tauri/target/release/bundle/macos/UberMensch.app
+```
+
+The script fails if the bundle is unsigned and reports whether it is ad-hoc or Developer ID signed.
+
+### Code signing
+
+macOS builds are ad-hoc signed by default. That is free, requires no Apple account, and gives the bundle a valid seal so Gatekeeper reports an unidentified developer instead of a damaged app. It is not notarized, so the first launch still requires one manual allow. A warning-free, double-click install requires a Developer ID Application certificate and notarization, which need the $99/year Apple Developer Program. To use a paid identity later, add a Developer ID certificate and set the signing identity (for example via `APPLE_SIGNING_IDENTITY`) plus the notarization credentials in the release environment.
+
 ## Releases and Homebrew updates
 
 Releases are automated through GitHub Actions. The workflow builds a macOS Apple Silicon release when a `v*` tag is pushed or the workflow is manually dispatched. The release workflow uploads the `.dmg` and app archive to the [UberMensch GitHub Releases](https://github.com/maverickreal/UberMensch/releases) page and updates the [Homebrew tap](https://github.com/maverickreal/homebrew-tap) cask version and SHA-256 checksum.
@@ -142,7 +153,8 @@ Releases are automated through GitHub Actions. The workflow builds a macOS Apple
 
 | Symptom | What to check |
 | ----- | ----- |
-| macOS says the app cannot be opened because it is from an unidentified developer | Run the app-specific `xattr` command in [First launch](#3-first-launch-remove-the-macos-quarantine-attribute), then launch again. |
+| macOS says the app is from an unidentified developer | Choose **Open**/right-click → **Open**, or use **System Settings → Privacy & Security → Open Anyway**. To remove quarantine in Terminal, run the `xattr -cr` command in [First launch](#3-first-launch-allow-the-app), then launch again. |
+| macOS says the app is damaged and can't be opened | Reinstall the latest release; the built app should be ad-hoc signed. Check with `codesign --verify --deep --strict /Applications/UberMensch.app` and share any output. |
 | `brew install --cask ubermensch` cannot find the cask | Run `brew tap maverickreal/homebrew-tap`, then `brew update`, and retry. |
 | Homebrew reports an unsupported macOS version or architecture | The current cask targets Apple Silicon (`arm64`) and macOS Sonoma or newer. |
 | YouTube remains on “Connecting” | Check the internet connection and whether a network filter blocks `youtube.com` or the IFrame API. |
@@ -161,6 +173,7 @@ src/style.css              Global styles and phase-change animation
 public/yt-player.html      YouTube IFrame API page
 src-tauri/src/lib.rs       Tauri setup and loopback player-page server
 scripts/release.ts         Release helper
+scripts/verify-macos-bundle.sh  Verify macOS code signatures
 ```
 
 ## License

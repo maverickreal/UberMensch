@@ -65,9 +65,26 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: 'UberMensch ${{ github.ref_name }}'
           releaseBody: 'See assets below to download the latest macOS installer.'
-          releaseDraft: false
+          releaseDraft: true
           prerelease: false
           args: --target aarch64-apple-darwin
+
+      - name: Verify macOS code signature
+        run: |
+          APP_LIST=$(find src-tauri/target -type d -name "*.app" -path "*/bundle/macos/*" | sort -u)
+          if [ -z "$APP_LIST" ]; then
+            echo "::error::No macOS .app bundle found under src-tauri/target"
+            exit 1
+          fi
+          while IFS= read -r app; do
+            bash scripts/verify-macos-bundle.sh "$app" || exit 1
+          done <<< "$APP_LIST"
+
+      - name: Publish GitHub release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: gh release edit "$TAG" --draft=false
 
       - name: Update Homebrew Cask in homebrew-tap
         env:
