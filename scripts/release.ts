@@ -3,6 +3,15 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 
 const GIT_BIN = '/usr/bin/git';
+const SEMVER_REGEX = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const TAG_REGEX = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+function assertValidTag(name: string): string {
+  if (!TAG_REGEX.test(name)) {
+    throw new Error(`Invalid release tag "${name}".`);
+  }
+  return name;
+}
 
 function git(args: string[]): string {
   return execFileSync(GIT_BIN, args, { // NOSONAR: fixed git binary, argv only, no shell, version arg is semver-validated
@@ -16,8 +25,9 @@ function gitInherit(args: string[]): void {
 }
 
 function tagExists(name: string): boolean {
+  const validatedTag = assertValidTag(name);
   try {
-    execFileSync(GIT_BIN, ['rev-parse', '--verify', '--quiet', `refs/tags/${name}`], { // NOSONAR: fixed git binary, argv only, no shell
+    execFileSync(GIT_BIN, ['rev-parse', '--verify', '--quiet', `refs/tags/${validatedTag}`], { // NOSONAR: fixed git binary, argv only, no shell, tag is regex-validated
       stdio: 'ignore',
     });
     return true;
@@ -27,8 +37,9 @@ function tagExists(name: string): boolean {
 }
 
 function remoteTagExists(name: string): boolean {
+  const validatedTag = assertValidTag(name);
   try {
-    const out = git(['ls-remote', '--tags', 'origin', `refs/tags/${name}`]);
+    const out = git(['ls-remote', '--tags', 'origin', '--', `refs/tags/${validatedTag}`]);
     return out.length > 0;
   } catch {
     return false;
@@ -58,13 +69,12 @@ if (!rawVersion) {
 }
 
 const version = rawVersion.replace(/^v/, '').trim();
-const semverRegex = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
-if (!semverRegex.test(version)) {
+if (!SEMVER_REGEX.test(version)) {
   console.error(`\x1b[31mError:\x1b[0m "${version}" is not a valid semver string (format: X.Y.Z)`);
   process.exit(1);
 }
 
-const tag = `v${version}`;
+const tag = assertValidTag(`v${version}`);
 const rootDir = resolve(__dirname, '..');
 
 // 2. Pre-flight Git Checks

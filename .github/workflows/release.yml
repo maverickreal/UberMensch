@@ -7,42 +7,55 @@ on:
   workflow_dispatch: # Allows manual trigger from GitHub Actions UI
 
 permissions:
-  contents: write # Needed to publish release notes and upload DMG assets
+  contents: read
 
 jobs:
   release-mac:
     name: Build macOS (Apple Silicon)
     runs-on: macos-15 # Native Apple Silicon (M1/M2) GitHub runner
+    permissions:
+      contents: write # Needed to publish release notes and upload DMG assets
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: Sync version from Git Tag
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          TAG="${{ github.ref_name }}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "::error::Invalid release tag format: $TAG"
+            exit 1
+          fi
           VERSION="${TAG#v}"
           echo "Syncing release version to $VERSION"
-          bun -e "
-            const fs = require('fs');
-            
+          VERSION="$VERSION" bun -e '
+            const fs = require("fs");
+            const version = process.env.VERSION;
+            if (!version) {
+              throw new Error("Missing VERSION environment variable");
+            }
+
             // 1. Update src-tauri/tauri.conf.json
-            const tauriPath = 'src-tauri/tauri.conf.json';
-            const tauriConf = JSON.parse(fs.readFileSync(tauriPath, 'utf8'));
-            tauriConf.version = '$VERSION';
+            const tauriPath = "src-tauri/tauri.conf.json";
+            const tauriConf = JSON.parse(fs.readFileSync(tauriPath, "utf8"));
+            tauriConf.version = version;
             fs.writeFileSync(tauriPath, JSON.stringify(tauriConf, null, 2));
 
             // 2. Update package.json
-            const pkgPath = 'package.json';
-            const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-            pkg.version = '$VERSION';
+            const pkgPath = "package.json";
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+            pkg.version = version;
             fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
-          "
+          '
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -77,29 +90,38 @@ jobs:
             exit 1
           fi
           while IFS= read -r app; do
-            bash scripts/verify-macos-bundle.sh "$app" || exit 1
+            bash scripts/verify-macos-bundle.sh -- "$app" || exit 1
           done <<< "$APP_LIST"
 
       - name: Publish GitHub release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
-        run: gh release edit "$TAG" --draft=false
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "::error::Invalid release tag format: $TAG"
+            exit 1
+          fi
+          gh release edit --draft=false -- "$TAG"
 
       - name: Update Homebrew Cask in homebrew-tap
         env:
           TAP_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
         run: |
-          TAG="${{ github.ref_name }}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "::error::Invalid release tag format: $TAG"
+            exit 1
+          fi
           VERSION="${TAG#v}"
-          
+
           # 1. Locate the compiled DMG and compute its SHA-256
           DMG_PATH=$(find src-tauri/target -name "*.dmg" | head -n 1)
           if [ -z "$DMG_PATH" ]; then
             echo "::error::DMG file not found in build artifacts"
             exit 1
           fi
-          
+
           SHA256=$(shasum -a 256 "$DMG_PATH" | awk '{print $1}')
           echo "Release version: $VERSION"
           echo "DMG SHA-256: $SHA256"
@@ -109,16 +131,21 @@ jobs:
           cd tap-repo
 
           # 3. Update version and sha256 inside Casks/ubermensch.rb
-          node -e "
-            const fs = require('fs');
-            const caskPath = 'Casks/ubermensch.rb';
-            let content = fs.readFileSync(caskPath, 'utf8');
+          VERSION="$VERSION" SHA256="$SHA256" node -e '
+            const fs = require("fs");
+            const caskPath = "Casks/ubermensch.rb";
+            const version = process.env.VERSION;
+            const sha256 = process.env.SHA256;
+            if (!version || !sha256) {
+              throw new Error("Missing VERSION or SHA256 environment variable");
+            }
+            let content = fs.readFileSync(caskPath, "utf8");
 
-            content = content.replace(/version \".*?\"/, 'version \"$VERSION\"');
-            content = content.replace(/sha256 \".*?\"/, 'sha256 \"$SHA256\"');
+            content = content.replace(/version ".*?"/, () => `version "${version}"`);
+            content = content.replace(/sha256 ".*?"/, () => `sha256 "${sha256}"`);
 
             fs.writeFileSync(caskPath, content);
-          "
+          '
 
           # 4. Commit and push changes
           git config user.name "github-actions[bot]"

@@ -39,6 +39,9 @@ class YouTubeBridge {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
         const port = await invoke<number>('player_port');
+        if (!Number.isInteger(port) || port < 1 || port > 65535) {
+          return null;
+        }
         return `http://127.0.0.1:${port}/`;
       } catch (error) {
         console.error('Could not start the packaged YouTube player endpoint:', error);
@@ -47,8 +50,11 @@ class YouTubeBridge {
     }
 
     if (location.protocol === 'http:' || location.protocol === 'https:') {
-      const base = new URL('.', location.href).href;
-      return base.endsWith('/') ? base : `${base}/`;
+      const baseUrl = new URL('.', `${location.origin}${location.pathname}`);
+      if (baseUrl.origin !== location.origin || (baseUrl.protocol !== 'http:' && baseUrl.protocol !== 'https:')) {
+        return null;
+      }
+      return baseUrl.href.endsWith('/') ? baseUrl.href : `${baseUrl.href}/`;
     }
     return null;
   }
@@ -95,8 +101,16 @@ class YouTubeBridge {
       this.messageListenerRegistered = true;
     }
 
+    const frameUrl = new URL('yt-player.html', base);
+    if (frameUrl.origin !== this.origin || (frameUrl.protocol !== 'http:' && frameUrl.protocol !== 'https:')) {
+      this.started = false;
+      this.onEvent({ type: 'error', code: 'endpoint' });
+      return;
+    }
+    frameUrl.searchParams.set('token', this.token);
+
     const frame = document.createElement('iframe');
-    frame.src = `${base}yt-player.html?token=${encodeURIComponent(this.token)}`;
+    frame.src = frameUrl.href;
     frame.title = 'UberMensch YouTube audio player';
     frame.allow = 'autoplay; encrypted-media; picture-in-picture';
     frame.allowFullscreen = true;
