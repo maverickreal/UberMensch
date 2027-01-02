@@ -95,6 +95,17 @@ You can also download the disk image directly from the [UberMensch Releases page
 
 4. Launch UberMensch from Applications or Spotlight.
 
+## Web app (GitHub Pages)
+
+The frontend is also published as a static site at [https://maverickreal.github.io/UberMensch/](https://maverickreal.github.io/UberMensch/).
+
+This is the frontend only — there is no desktop/Tauri backend in the browser, so Tauri-only behavior is unavailable there. Browser-only caveats:
+
+- Audio files and saved YouTube streams are stored in IndexedDB per browser and per origin. They do not sync with the desktop app and are cleared when you clear site data.
+- Notifications use the browser Notification API; permission prompts and behavior vary by browser, and iOS Safari support is limited.
+- Audio imports use the file picker; very large libraries may hit browser storage quotas.
+- YouTube embedding restrictions still apply — some videos cannot be embedded by their owners' settings.
+
 ## Getting started (development)
 
 ### Prerequisites
