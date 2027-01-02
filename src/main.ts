@@ -32,7 +32,7 @@ class YouTubeBridge {
   private readyTimeout: number | null = null;
   private messageListenerRegistered = false;
 
-  constructor(private onEvent: (event: YtEvent) => void) {}
+  constructor(private readonly onEvent: (event: YtEvent) => void) {}
 
   private async resolvePlayerBase(): Promise<string | null> {
     if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
@@ -78,7 +78,7 @@ class YouTubeBridge {
 
     if (!this.messageListenerRegistered) {
       window.addEventListener('message', (event: MessageEvent) => {
-        if (!this.frame || event.source !== this.frame.contentWindow) return;
+        if (event.source !== this.frame?.contentWindow) return;
         if (event.origin !== this.origin) return;
         const data = event.data as (YtEvent & { token?: string }) | undefined;
         if (!data || typeof data.type !== 'string' || data.token !== this.token) return;
@@ -198,10 +198,20 @@ interface YouTubeStream {
   createdAt: number;
 }
 
+function toStorageError(error: unknown, fallback: string): Error {
+  if (error instanceof Error) return error;
+  if (typeof error === 'string' && error.length > 0) return new Error(error);
+  return new Error(fallback);
+}
+
+function forceReflow(element: HTMLElement): number {
+  return element.offsetWidth;
+}
+
 // Unified IndexedDB Layer
 class AppStorage {
-  private dbName = 'UberMenschAudioDB';
-  private dbVersion = 4;
+  private readonly dbName = 'UberMenschAudioDB';
+  private readonly dbVersion = 4;
   private db: IDBDatabase | null = null;
 
   public async init(): Promise<void> {
@@ -228,7 +238,7 @@ class AppStorage {
         resolve();
       };
 
-      request.onerror = () => reject(request.error);
+      request.onerror = () => reject(toStorageError(request.error, 'Failed to open IndexedDB'));
     });
   }
 
@@ -277,88 +287,88 @@ class AppStorage {
     // Store the File/Blob handle directly; IndexedDB keeps its bytes on disk
     // instead of copying the whole file through an ArrayBuffer in memory.
     return new Promise((resolve, reject) => {
-      if (!this.db) return reject('Database not initialized');
+      if (!this.db) return reject(new Error('Database not initialized'));
       const tx = this.db.transaction(['tracks', 'track_data'], 'readwrite');
       tx.objectStore('tracks').add(track);
       tx.objectStore('track_data').put({ id, blob: file } satisfies StoredTrackData);
       tx.oncomplete = () => resolve(track);
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
+      tx.onerror = () => reject(toStorageError(tx.error, 'Failed to save track'));
+      tx.onabort = () => reject(toStorageError(tx.error, 'Saving track aborted'));
     });
   }
 
   public async getAllTracks(): Promise<StoredTrack[]> {
     return new Promise((resolve, reject) => {
-      if (!this.db) return reject('Database not initialized');
+      if (!this.db) return reject(new Error('Database not initialized'));
       const tx = this.db.transaction('tracks', 'readonly');
       const store = tx.objectStore('tracks');
       const request = store.getAll();
       request.onsuccess = () => resolve(request.result || []);
-      request.onerror = () => reject(request.error);
+      request.onerror = () => reject(toStorageError(request.error, 'Failed to read tracks'));
     });
   }
 
   public async getTrackBlob(id: string): Promise<Blob | null> {
     return new Promise((resolve, reject) => {
-      if (!this.db) return reject('Database not initialized');
+      if (!this.db) return reject(new Error('Database not initialized'));
       const tx = this.db.transaction('track_data', 'readonly');
       const request = tx.objectStore('track_data').get(id);
       request.onsuccess = () => {
         const record = request.result as StoredTrackData | undefined;
         resolve(record?.blob ?? null);
       };
-      request.onerror = () => reject(request.error);
+      request.onerror = () => reject(toStorageError(request.error, 'Failed to read track audio'));
     });
   }
 
   public async deleteTrack(id: string): Promise<void> {
     return new Promise((resolve, reject) => {
-      if (!this.db) return reject('Database not initialized');
+      if (!this.db) return reject(new Error('Database not initialized'));
       const tx = this.db.transaction(['tracks', 'track_data'], 'readwrite');
       tx.objectStore('tracks').delete(id);
       tx.objectStore('track_data').delete(id);
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
+      tx.onerror = () => reject(toStorageError(tx.error, 'Failed to delete track'));
+      tx.onabort = () => reject(toStorageError(tx.error, 'Deleting track aborted'));
     });
   }
 
   public async saveYouTubeStream(stream: YouTubeStream): Promise<void> {
     return new Promise((resolve, reject) => {
-      if (!this.db) return reject('Database not initialized');
+      if (!this.db) return reject(new Error('Database not initialized'));
       const tx = this.db.transaction('youtube_streams', 'readwrite');
       const store = tx.objectStore('youtube_streams');
       store.put(stream);
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = () => reject(toStorageError(tx.error, 'Failed to save YouTube stream'));
     });
   }
 
   public async getAllYouTubeStreams(): Promise<YouTubeStream[]> {
     return new Promise((resolve, reject) => {
-      if (!this.db) return reject('Database not initialized');
+      if (!this.db) return reject(new Error('Database not initialized'));
       const tx = this.db.transaction('youtube_streams', 'readonly');
       const store = tx.objectStore('youtube_streams');
       const request = store.getAll();
       request.onsuccess = () => resolve(request.result || []);
-      request.onerror = () => reject(request.error);
+      request.onerror = () => reject(toStorageError(request.error, 'Failed to read YouTube streams'));
     });
   }
 
   public async deleteYouTubeStream(id: string): Promise<void> {
     return new Promise((resolve, reject) => {
-      if (!this.db) return reject('Database not initialized');
+      if (!this.db) return reject(new Error('Database not initialized'));
       const tx = this.db.transaction('youtube_streams', 'readwrite');
       const store = tx.objectStore('youtube_streams');
       store.delete(id);
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = () => reject(toStorageError(tx.error, 'Failed to delete YouTube stream'));
     });
   }
 }
 
 class FocusApp {
-  private config: ProtocolConfig = {
+  private readonly config: ProtocolConfig = {
     workMinutes: 90,
     breakMinutes: 20,
     totalCycles: 3,
@@ -384,92 +394,95 @@ class FocusApp {
 
   private audioMode: 'local' | 'youtube' = 'local';
   private isMediaPlaying: boolean = false;
-  private appStorage = new AppStorage();
+  private readonly appStorage = new AppStorage();
   
   private tracks: StoredTrack[] = [];
   private activeTrackUrl: string | null = null;
 
   private ytStreams: YouTubeStream[] = [];
   private activeYtStream: YouTubeStream | null = null;
-  private yt = new YouTubeBridge((event) => this.handleYtEvent(event));
+  private readonly yt = new YouTubeBridge((event) => this.handleYtEvent(event));
   private pendingYtPlay: boolean = false;
 
   // DOM Elements - Navigation & Header
-  private ghRepoLink = document.getElementById('ghRepoLink') as HTMLAnchorElement | null;
-  private themeToggleBtn = document.getElementById('themeToggleBtn') as HTMLButtonElement;
-  private themeIcon = document.getElementById('themeIcon') as HTMLSpanElement;
+  private readonly ghRepoLink = document.getElementById('ghRepoLink') as HTMLAnchorElement | null;
+  private readonly themeToggleBtn = document.getElementById('themeToggleBtn') as HTMLButtonElement;
+  private readonly themeIcon = document.getElementById('themeIcon') as HTMLSpanElement;
 
   // DOM Elements - Timer
-  private timerDisplay = document.getElementById('timerDisplay') as HTMLDivElement;
-  private phaseBadge = document.getElementById('phaseBadge') as HTMLSpanElement;
-  private cycleTracker = document.getElementById('cycleTracker') as HTMLSpanElement;
-  private progressBar = document.getElementById('progressBar') as HTMLDivElement;
-  private startPauseBtn = document.getElementById('startPauseBtn') as HTMLButtonElement;
-  private skipBtn = document.getElementById('skipBtn') as HTMLButtonElement;
-  private resetBtn = document.getElementById('resetBtn') as HTMLButtonElement;
-  private timerCard = document.getElementById('timerCard') as HTMLDivElement;
+  private readonly timerDisplay = document.getElementById('timerDisplay') as HTMLDivElement;
+  private readonly phaseBadge = document.getElementById('phaseBadge') as HTMLSpanElement;
+  private readonly cycleTracker = document.getElementById('cycleTracker') as HTMLSpanElement;
+  private readonly progressBar = document.getElementById('progressBar') as HTMLDivElement;
+  private readonly startPauseBtn = document.getElementById('startPauseBtn') as HTMLButtonElement;
+  private readonly skipBtn = document.getElementById('skipBtn') as HTMLButtonElement;
+  private readonly resetBtn = document.getElementById('resetBtn') as HTMLButtonElement;
+  private readonly timerCard = document.getElementById('timerCard') as HTMLDivElement;
 
   // Phase-change banner
-  private phaseBanner = document.getElementById('phaseBanner') as HTMLDivElement;
-  private phaseBannerIcon = document.getElementById('phaseBannerIcon') as HTMLSpanElement;
-  private phaseBannerTitle = document.getElementById('phaseBannerTitle') as HTMLParagraphElement;
-  private phaseBannerBody = document.getElementById('phaseBannerBody') as HTMLParagraphElement;
-  private phaseBannerDismiss = document.getElementById('phaseBannerDismiss') as HTMLButtonElement;
+  private readonly phaseBanner = document.getElementById('phaseBanner') as HTMLDivElement;
+  private readonly phaseBannerIcon = document.getElementById('phaseBannerIcon') as HTMLSpanElement;
+  private readonly phaseBannerTitle = document.getElementById('phaseBannerTitle') as HTMLParagraphElement;
+  private readonly phaseBannerBody = document.getElementById('phaseBannerBody') as HTMLParagraphElement;
+  private readonly phaseBannerDismiss = document.getElementById('phaseBannerDismiss') as HTMLButtonElement;
 
-  private workInput = document.getElementById('workDurationInput') as HTMLInputElement;
-  private breakInput = document.getElementById('breakDurationInput') as HTMLInputElement;
-  private cyclesInput = document.getElementById('cyclesInput') as HTMLInputElement;
+  private readonly workInput = document.getElementById('workDurationInput') as HTMLInputElement;
+  private readonly breakInput = document.getElementById('breakDurationInput') as HTMLInputElement;
+  private readonly cyclesInput = document.getElementById('cyclesInput') as HTMLInputElement;
 
   // Audio Controls
-  private localAudio = document.getElementById('localAudioPlayer') as HTMLAudioElement;
-  private autoPlayCheck = document.getElementById('autoPlayAudio') as HTMLInputElement;
-  private volumeSlider = document.getElementById('volumeSlider') as HTMLInputElement;
-  private sourceLocalBtn = document.getElementById('sourceLocalBtn') as HTMLButtonElement;
-  private sourceYtBtn = document.getElementById('sourceYtBtn') as HTMLButtonElement;
-  private ytTabDot = document.getElementById('ytTabDot') as HTMLSpanElement;
-  private ytApiBannerText = document.getElementById('ytApiBannerText') as HTMLSpanElement;
-  private localAudioContainer = document.getElementById('localAudioContainer') as HTMLDivElement;
-  private ytInputContainer = document.getElementById('ytInputContainer') as HTMLDivElement;
-  private ytApiBanner = document.getElementById('ytApiBanner') as HTMLDivElement;
-  private ytPlayerContainer = document.getElementById('ytPlayerContainer') as HTMLDivElement;
+  private readonly localAudio = document.getElementById('localAudioPlayer') as HTMLAudioElement;
+  private readonly autoPlayCheck = document.getElementById('autoPlayAudio') as HTMLInputElement;
+  private readonly volumeSlider = document.getElementById('volumeSlider') as HTMLInputElement;
+  private readonly sourceLocalBtn = document.getElementById('sourceLocalBtn') as HTMLButtonElement;
+  private readonly sourceYtBtn = document.getElementById('sourceYtBtn') as HTMLButtonElement;
+  private readonly ytTabDot = document.getElementById('ytTabDot') as HTMLSpanElement;
+  private readonly ytApiBannerText = document.getElementById('ytApiBannerText') as HTMLSpanElement;
+  private readonly localAudioContainer = document.getElementById('localAudioContainer') as HTMLDivElement;
+  private readonly ytInputContainer = document.getElementById('ytInputContainer') as HTMLDivElement;
+  private readonly ytApiBanner = document.getElementById('ytApiBanner') as HTMLDivElement;
+  private readonly ytPlayerContainer = document.getElementById('ytPlayerContainer') as HTMLDivElement;
 
   // Local Tracks UI
-  private audioTrackSelect = document.getElementById('audioTrackSelect') as HTMLSelectElement;
-  private audioFileInput = document.getElementById('audioFileInput') as HTMLInputElement;
-  private deleteTrackBtn = document.getElementById('deleteTrackBtn') as HTMLButtonElement;
-  private audioFileMeta = document.getElementById('audioFileMeta') as HTMLParagraphElement;
-  private importBtnLabel = document.getElementById('importBtnLabel') as HTMLLabelElement;
-  private importSpinner = document.getElementById('importSpinner') as unknown as SVGElement;
-  private importBtnText = document.getElementById('importBtnText') as HTMLSpanElement;
+  private readonly audioTrackSelect = document.getElementById('audioTrackSelect') as HTMLSelectElement;
+  private readonly audioFileInput = document.getElementById('audioFileInput') as HTMLInputElement;
+  private readonly deleteTrackBtn = document.getElementById('deleteTrackBtn') as HTMLButtonElement;
+  private readonly audioFileMeta = document.getElementById('audioFileMeta') as HTMLParagraphElement;
+  private readonly importBtnLabel = document.getElementById('importBtnLabel') as HTMLLabelElement;
+  private readonly importSpinner = document.getElementById('importSpinner') as unknown as SVGElement;
+  private readonly importBtnText = document.getElementById('importBtnText') as HTMLSpanElement;
 
   // YouTube UI
-  private ytUrlInput = document.getElementById('ytUrlInput') as HTMLInputElement;
-  private addYtBtn = document.getElementById('addYtBtn') as HTMLButtonElement;
-  private ytSaveSpinner = document.getElementById('ytSaveSpinner') as unknown as SVGElement;
-  private addYtBtnText = document.getElementById('addYtBtnText') as HTMLSpanElement;
-  private ytStreamSelect = document.getElementById('ytStreamSelect') as HTMLSelectElement;
-  private deleteYtBtn = document.getElementById('deleteYtBtn') as HTMLButtonElement;
-  private ytInfoCard = document.getElementById('ytInfoCard') as HTMLDivElement;
-  private ytThumb = document.getElementById('ytThumb') as HTMLImageElement;
-  private ytTitle = document.getElementById('ytTitle') as HTMLHeadingElement;
-  private ytAuthor = document.getElementById('ytAuthor') as HTMLParagraphElement;
-  private ytIdTag = document.getElementById('ytIdTag') as HTMLSpanElement;
-  private ytExternalLink = document.getElementById('ytExternalLink') as HTMLAnchorElement;
+  private readonly ytUrlInput = document.getElementById('ytUrlInput') as HTMLInputElement;
+  private readonly addYtBtn = document.getElementById('addYtBtn') as HTMLButtonElement;
+  private readonly ytSaveSpinner = document.getElementById('ytSaveSpinner') as unknown as SVGElement;
+  private readonly addYtBtnText = document.getElementById('addYtBtnText') as HTMLSpanElement;
+  private readonly ytStreamSelect = document.getElementById('ytStreamSelect') as HTMLSelectElement;
+  private readonly deleteYtBtn = document.getElementById('deleteYtBtn') as HTMLButtonElement;
+  private readonly ytInfoCard = document.getElementById('ytInfoCard') as HTMLDivElement;
+  private readonly ytThumb = document.getElementById('ytThumb') as HTMLImageElement;
+  private readonly ytTitle = document.getElementById('ytTitle') as HTMLHeadingElement;
+  private readonly ytAuthor = document.getElementById('ytAuthor') as HTMLParagraphElement;
+  private readonly ytIdTag = document.getElementById('ytIdTag') as HTMLSpanElement;
+  private readonly ytExternalLink = document.getElementById('ytExternalLink') as HTMLAnchorElement;
 
   // Media Toolbar Elements
-  private mediaPrevBtn = document.getElementById('mediaPrevBtn') as HTMLButtonElement;
-  private mediaNextBtn = document.getElementById('mediaNextBtn') as HTMLButtonElement;
-  private mediaPlayPauseBtn = document.getElementById('mediaPlayPauseBtn') as HTMLButtonElement;
-  private mediaStopBtn = document.getElementById('mediaStopBtn') as HTMLButtonElement;
-  private mediaPlayIcon = document.getElementById('mediaPlayIcon') as unknown as SVGElement;
-  private mediaPauseIcon = document.getElementById('mediaPauseIcon') as unknown as SVGElement;
-  private mediaPlayingStatus = document.getElementById('mediaPlayingStatus') as HTMLSpanElement;
+  private readonly mediaPrevBtn = document.getElementById('mediaPrevBtn') as HTMLButtonElement;
+  private readonly mediaNextBtn = document.getElementById('mediaNextBtn') as HTMLButtonElement;
+  private readonly mediaPlayPauseBtn = document.getElementById('mediaPlayPauseBtn') as HTMLButtonElement;
+  private readonly mediaStopBtn = document.getElementById('mediaStopBtn') as HTMLButtonElement;
+  private readonly mediaPlayIcon = document.getElementById('mediaPlayIcon') as unknown as SVGElement;
+  private readonly mediaPauseIcon = document.getElementById('mediaPauseIcon') as unknown as SVGElement;
+  private readonly mediaPlayingStatus = document.getElementById('mediaPlayingStatus') as HTMLSpanElement;
 
   constructor() {
     this.initTheme();
     this.initEventListeners();
-    this.initStorageAndMedia();
     this.applyConfig();
+  }
+
+  public start(): Promise<void> {
+    return this.initStorageAndMedia();
   }
 
   private initTheme(): void {
@@ -530,7 +543,6 @@ class FocusApp {
     window.addEventListener('beforeunload', (e) => {
       if (this.isRunning) {
         e.preventDefault();
-        e.returnValue = '';
       }
     });
 
@@ -579,7 +591,11 @@ class FocusApp {
 
     this.addYtBtn.addEventListener('click', () => this.handleSaveYouTubeStream());
     this.ytUrlInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') this.handleSaveYouTubeStream();
+      if (e.key === 'Enter') {
+        this.handleSaveYouTubeStream().catch((err) => {
+          console.error('Failed to save YouTube stream:', err);
+        });
+      }
     });
     this.ytStreamSelect.addEventListener('change', () => this.handleYouTubeSelect());
     this.deleteYtBtn.addEventListener('click', () => this.handleDeleteYouTubeStream());
@@ -754,11 +770,11 @@ class FocusApp {
 
       let videoId: string | null = null;
       if (isShortHost) {
-        videoId = parsed.pathname.split('/').filter(Boolean)[0] ?? null;
+        videoId = parsed.pathname.split('/').find(Boolean) ?? null;
       } else {
         videoId = parsed.searchParams.get('v');
         if (!videoId) {
-          videoId = parsed.pathname.match(/^\/(?:embed|v|shorts|live)\/([^/?]+)/)?.[1] ?? null;
+          videoId = /^\/(?:embed|v|shorts|live)\/([^/?]+)/.exec(parsed.pathname)?.[1] ?? null;
         }
       }
 
@@ -959,7 +975,9 @@ class FocusApp {
       const currentIndex = this.tracks.findIndex(t => t.id === this.audioTrackSelect.value);
       const nextIndex = (currentIndex + 1) % this.tracks.length;
       this.audioTrackSelect.value = this.tracks[nextIndex].id;
-      this.handleTrackSelect();
+      this.handleTrackSelect().catch((err) => {
+        console.error('Failed to select next track:', err);
+      });
     } else {
       if (this.ytStreams.length <= 1) return;
       const currentIndex = this.ytStreams.findIndex(s => s.id === this.ytStreamSelect.value);
@@ -975,7 +993,9 @@ class FocusApp {
       const currentIndex = this.tracks.findIndex(t => t.id === this.audioTrackSelect.value);
       const prevIndex = (currentIndex - 1 + this.tracks.length) % this.tracks.length;
       this.audioTrackSelect.value = this.tracks[prevIndex].id;
-      this.handleTrackSelect();
+      this.handleTrackSelect().catch((err) => {
+        console.error('Failed to select previous track:', err);
+      });
     } else {
       if (this.ytStreams.length <= 1) return;
       const currentIndex = this.ytStreams.findIndex(s => s.id === this.ytStreamSelect.value);
@@ -1068,34 +1088,37 @@ class FocusApp {
     return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
   }
 
+  private parseColonTimerInput(value: string): number | null {
+    const parts = value.split(':').map((part) => part.trim());
+    if (parts.length < 2 || parts.length > 3 || parts.some((part) => !/^\d+$/.test(part))) {
+      return null;
+    }
+    const nums = parts.map((part) => Number.parseInt(part, 10));
+    if (parts.length === 2) {
+      const [minutes, secs] = nums;
+      return secs < 60 ? minutes * 60 + secs : null;
+    }
+    const [hours, minutes, secs] = nums;
+    return minutes < 60 && secs < 60 ? hours * 3600 + minutes * 60 + secs : null;
+  }
+
   /** Accepts "MM:SS", "H:MM:SS", or a bare number of minutes. */
   private parseTimerInput(raw: string): number | null {
     const value = raw.trim();
     if (!value) return null;
 
-    let seconds: number;
+    let seconds: number | null;
     if (value.includes(':')) {
-      const parts = value.split(':').map((part) => part.trim());
-      if (parts.length < 2 || parts.length > 3 || parts.some((part) => !/^\d+$/.test(part))) {
-        return null;
-      }
-      const nums = parts.map((part) => Number.parseInt(part, 10));
-      if (parts.length === 2) {
-        const [minutes, secs] = nums;
-        if (secs >= 60) return null;
-        seconds = minutes * 60 + secs;
-      } else {
-        const [hours, minutes, secs] = nums;
-        if (minutes >= 60 || secs >= 60) return null;
-        seconds = hours * 3600 + minutes * 60 + secs;
-      }
+      seconds = this.parseColonTimerInput(value);
     } else if (/^\d+$/.test(value)) {
       seconds = Number.parseInt(value, 10) * 60;
     } else {
       return null;
     }
 
-    if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 24 * 3600) return null;
+    if (seconds === null || !Number.isFinite(seconds) || seconds <= 0 || seconds > 24 * 3600) {
+      return null;
+    }
     return seconds;
   }
 
@@ -1217,6 +1240,22 @@ class FocusApp {
     this.timerInterval = window.setInterval(() => this.tick(), 250);
   }
 
+  private handleTickTransition(latestTransition: TimerPhase): void {
+    this.cancelTimerEdit();
+    this.pauseAudio();
+    if (this.audioDelayTimeout !== null) {
+      window.clearTimeout(this.audioDelayTimeout);
+      this.audioDelayTimeout = null;
+    }
+    if (this.currentPhase === 'work' && this.autoPlayCheck.checked) {
+      this.audioDelayTimeout = window.setTimeout(() => {
+        this.audioDelayTimeout = null;
+        if (this.isRunning && this.currentPhase === 'work') this.playAudio();
+      }, 1600);
+    }
+    this.notifyPhaseChange(latestTransition);
+  }
+
   private tick(): void {
     if (this.phaseEndTime === null) return;
 
@@ -1254,19 +1293,7 @@ class FocusApp {
     }
 
     if (latestTransition !== null) {
-      this.cancelTimerEdit();
-      this.pauseAudio();
-      if (this.audioDelayTimeout !== null) {
-        window.clearTimeout(this.audioDelayTimeout);
-        this.audioDelayTimeout = null;
-      }
-      if (this.currentPhase === 'work' && this.autoPlayCheck.checked) {
-        this.audioDelayTimeout = window.setTimeout(() => {
-          this.audioDelayTimeout = null;
-          if (this.isRunning && this.currentPhase === 'work') this.playAudio();
-        }, 1600);
-      }
-      this.notifyPhaseChange(latestTransition);
+      this.handleTickTransition(latestTransition);
     }
 
     if (this.phaseEndTime !== null) {
@@ -1349,7 +1376,7 @@ class FocusApp {
         const Ctor = window.AudioContext || (window as any).webkitAudioContext;
         if (Ctor) this.audioCtx = new Ctor();
       }
-      if (this.audioCtx && this.audioCtx.state === 'suspended') {
+      if (this.audioCtx?.state === 'suspended') {
         void this.audioCtx.resume();
       }
     } catch (err) {
@@ -1383,12 +1410,14 @@ class FocusApp {
     const ctx = this.audioCtx;
     if (!ctx) return;
 
-    const notes =
-      kind === 'work' ? [523.25, 659.25, 783.99] :
-      kind === 'break' ? [783.99, 659.25, 523.25] :
-      [523.25, 659.25, 783.99, 1046.5];
+    const notesByKind: Record<'work' | 'break' | 'done', number[]> = {
+      work: [523.25, 659.25, 783.99],
+      break: [783.99, 659.25, 523.25],
+      done: [523.25, 659.25, 783.99, 1046.5],
+    };
+    const notes = notesByKind[kind];
 
-    const peak = Math.max(0.15, parseFloat(this.volumeSlider.value) || 0.8) * 0.25;
+    const peak = Math.max(0.15, Number.parseFloat(this.volumeSlider.value) || 0.8) * 0.25;
     const start = ctx.currentTime + 0.02;
 
     notes.forEach((freq, i) => {
@@ -1442,7 +1471,7 @@ class FocusApp {
     this.showBanner(icon, title, body, tone);
     this.timerCard.style.setProperty('--flash-color', flash);
     this.timerCard.classList.remove('phase-flash');
-    void this.timerCard.offsetWidth; // restart the animation
+    forceReflow(this.timerCard); // restart the animation
     this.timerCard.classList.add('phase-flash');
 
     if (!silent) {
@@ -1572,7 +1601,7 @@ class FocusApp {
   }
 
   private handleVolumeChange(): void {
-    const val = parseFloat(this.volumeSlider.value);
+    const val = Number.parseFloat(this.volumeSlider.value);
     this.localAudio.volume = val;
     if (this.yt.isReady) {
       this.yt.send({ cmd: 'volume', value: val * 100 });
@@ -1694,5 +1723,8 @@ class FocusApp {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  new FocusApp();
+  const app = new FocusApp();
+  app.start().catch((err) => {
+    console.error('Failed to initialize app:', err);
+  });
 });
